@@ -1,0 +1,7 @@
+test missing_model {
+    expect(not has_model(""))
+    load_model("no-model", "") {
+        Ok(_) expect(false)
+        Err(_) {}
+    }
+}

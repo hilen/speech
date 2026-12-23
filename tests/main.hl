@@ -1,0 +1,79 @@
+import std.file
+import std.system
+
+test prerecorded {
+    path = env("VOSK_MODEL").value_or("")
+    library = env("VOSK_LIBRARY").value_or("")
+    model = speech.load_model(path, library)?
+    session = model.start(16000)?
+    stream = audio.open_stream("tests/digits.wav", 16000, 1)?
+    partial = false
+    transcript = ""
+    while true {
+        chunk = stream.read(1600)?
+        if chunk.is_empty {
+            break
+        }
+        event = session.feed(chunk)?
+        if event.final {
+            transcript += event.text + " "
+        } else if not event.text.is_empty {
+            partial = true
+        }
+    }
+    last = session.finish()?
+    expect(last.final)
+    transcript += last.text
+    print(transcript)
+    expect(partial)
+    expect(transcript.contains("one zero zero zero one"))
+    expect(transcript.contains("zero one eight zero three"))
+    other = model.start(16000)?
+    other.cancel()
+    other.finish() {
+        Ok(_) expect(false)
+        Err(_) {}
+    }
+}
+
+check_cancel<T: speech.Engine>(session: T) {
+    session.cancel()
+    session.cancel()
+    session.feed([0 0]) {
+        Ok(_) expect(false)
+        Err(_) {}
+    }
+}
+
+test local_models {
+    path = env("VOSK_MODEL").value_or("")
+    library = env("VOSK_LIBRARY").value_or("")
+    model = speech.load_model(path, library)?
+    check_cancel(model.start(16000)?)
+    session = model.start(16000)?
+    session.feed([0]) {
+        Ok(_) expect(false)
+        Err(_) {}
+    }
+    session.cancel()
+}
+
+test install {
+    path = env("VOSK_MODEL").value_or("")
+    library = env("VOSK_LIBRARY").value_or("")
+    expect(speech.has_model(path))
+    folder = temp_path(true)?
+    staging = join_path(folder, "staging")
+    destination = join_path(folder, "english")
+    copy_tree(path, staging)?
+    speech.install_model(staging, destination, library)?
+    expect(not speech.has_model(staging))
+    list = speech.models(folder)?
+    expect(list.count == 1)
+    expect(list[0] == destination)
+    speech.install_model(destination, destination, library) {
+        Ok expect(false)
+        Err(_) {}
+    }
+    remove_tree(folder)?
+}

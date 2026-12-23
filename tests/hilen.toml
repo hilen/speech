@@ -1,0 +1,6 @@
+[package]
+name = "speech_tests"
+
+[dependencies]
+speech = { path = ".." }
+audio = { path = "../../audio" }

@@ -1,0 +1,12 @@
+[package]
+name = "soundcheck"
+
+[dependencies]
+speech = { path = "../.." }
+audio = { path = "../../../audio" }
+
+[profile.debug]
+flags = ["-ObjC", "-framework", "AVFoundation", "-framework", "AudioToolbox", "-framework", "CoreAudio"]
+
+[profile.release]
+flags = ["-ObjC", "-framework", "AVFoundation", "-framework", "AudioToolbox", "-framework", "CoreAudio"]

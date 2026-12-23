@@ -1,0 +1,10 @@
+main {
+    mix = audio.mixer("", 16000, 1, true)?
+    print(mix.render(160)?.count)
+    if speech.has_model("model") {
+        model = speech.load_model("model", "")?
+        session = model.start(16000)?
+        print(session.feed(mix.render(160)?)?.text)
+        session.cancel()
+    }
+}

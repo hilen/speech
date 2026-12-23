@@ -1,0 +1,141 @@
+import std.file
+import std.json
+
+import C <hs.h> {
+    LocalModel {
+        type: struct HsModel
+        ownership: owned
+        drop: hs_release
+    }
+    LocalSession {
+        type: struct HsSession
+        ownership: owned
+        drop: hs_drop
+    }
+    hs_load(path: Text, library: Text) -> LocalModel?
+    hs_start(model: LocalModel, rate: I64) -> LocalSession?
+    hs_accept(session: LocalSession, pcm: [U8]) -> I32
+    hs_result(session: LocalSession, kind: I32) -> CText
+    hs_cancel LocalSession
+}
+
+Transcript {
+    text: Text
+    final: Bool
+    sentence: I64
+}
+
+Engine {
+    feed [U8] -> Result<Transcript>
+
+    finish -> Result<Transcript>
+
+    cancel -> Void
+}
+
+Model {
+    handle: LocalModel
+}
+
+Vosk {
+    session: LocalSession
+    sentence: I64 = 0
+}
+
+has_model(path: Text) {
+    if path.is_empty or path.contains(letter(0)) {
+        return false
+    }
+    for file in ["am/final.mdl" "conf/mfcc.conf" "conf/model.conf"] {
+        if not file_exists(join_path(path, file)) {
+            return false
+        }
+    }
+    file_exists(join_path(path, "graph/HCLG.fst")) or
+        (file_exists(join_path(path, "graph/HCLr.fst")) and file_exists(join_path(path, "graph/Gr.fst")))
+}
+
+models(folder: Text) -> Result<[Text]> {
+    paths: [Text] = []
+    for name in read_folder(folder)? {
+        path = join_path(folder, name)
+        if has_model(path) {
+            paths.append(path)
+        }
+    }
+    Ok(paths.sorted)
+}
+
+load_model(path: Text, library: Text) -> Result<Model> {
+    if not has_model(path) or library.contains(letter(0)) {
+        return Err("invalid model folder or library path")
+    }
+    hs_load(path, library) {
+        Some(handle) Ok(Model { handle: handle })
+        None Err("cannot load Vosk runtime or model at {path}")
+    }
+}
+
+install_model(staging: Text, destination: Text, library: Text) -> Result {
+    if destination.is_empty or destination.contains(letter(0)) or folder_exists(destination) or file_exists(destination) {
+        return Err("expected a new model folder")
+    }
+    load_model(staging, library)?
+    rename(staging, destination)?
+    Ok
+}
+
+Model {
+    start(rate: I64) -> Result<Vosk> {
+        if rate < 8000 or rate > 192000 {
+            return Err("invalid speech sample rate")
+        }
+        hs_start(handle, rate) {
+            Some(session) Ok(Vosk { session: session })
+            None Err("cannot start recognition")
+        }
+    }
+}
+
+PartialResult {
+    partial: Text
+}
+
+FinalResult {
+    text: Text
+}
+
+Vosk {
+    result(kind: I32) -> Result<Transcript> {
+        raw = hs_result(session, kind)
+        if raw.is_empty {
+            return Err("no recognition result")
+        }
+        if kind == 0 {
+            live: PartialResult = from_json(raw)?
+            return Ok(Transcript { text: live.partial final: false sentence: sentence })
+        }
+        done: FinalResult = from_json(raw)?
+        number = sentence
+        sentence++
+        Ok(Transcript { text: done.text final: true sentence: number })
+    }
+
+    feed(pcm: [U8]) -> Result<Transcript> {
+        status = hs_accept(session, pcm)
+        if status < 0 {
+            return Err("expected whole mono samples and an active recognizer")
+        }
+        result(status)
+    }
+
+    finish -> Result<Transcript> {
+        last = result(2)
+        cancel()
+        last
+    }
+
+    cancel {
+        hs_cancel(session)
+    }
+}
